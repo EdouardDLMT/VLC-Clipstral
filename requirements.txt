@@ -1,0 +1,4 @@
+transformers==5.24.1
+numpy==2.5.4
+pillow==13.0.0
+opencv-python-headless==5.1.0.95
