@@ -9,6 +9,7 @@ import subprocess
 import threading
 import time
 import traceback
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
@@ -112,13 +113,21 @@ class Engine:
         return INDEX_DIR / f"{key}.npz"
 
     def load_index(self, key):
-        with np.load(self.cache_path(key), allow_pickle=False) as data:
-            timestamps = data["timestamps"]
-            vectors = data["vectors"]
+        path = self.cache_path(key)
+        try:
+            with np.load(path, allow_pickle=False) as data:
+                timestamps = data["timestamps"]
+                vectors = data["vectors"]
+        except (OSError, EOFError, KeyError, ValueError, zipfile.BadZipFile) as exc:
+            raise ValueError(
+                f"Index illisible ou corrompu : {path}. Supprimez-le manuellement pour le recréer."
+            ) from exc
         if (timestamps.ndim != 1 or vectors.shape != (len(timestamps), 1024)
                 or not len(timestamps) or not np.isfinite(vectors).all()
                 or not np.isfinite(timestamps).all()):
-            raise ValueError("L'index enregistré est invalide.")
+            raise ValueError(
+                f"Index invalide : {path}. Supprimez-le manuellement pour le recréer."
+            )
         return timestamps, vectors
 
     def start(self, path):

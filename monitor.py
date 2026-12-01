@@ -1,6 +1,7 @@
 import os
 import queue
 import re
+import socket
 import subprocess
 import sys
 import tempfile
@@ -10,7 +11,7 @@ import traceback
 import tkinter as tk
 from pathlib import Path
 from tkinter import messagebox, ttk
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.parse import unquote, urlencode
 from urllib.request import ProxyHandler, build_opener
 
@@ -26,13 +27,26 @@ def request(endpoint, **parameters):
         return [unquote(line) for line in response.read().decode("ascii").splitlines()]
 
 
+def server_running():
+    try:
+        reply = request("/ping")
+    except HTTPError as exc:
+        raise RuntimeError("Le port local 8765 est occupé par un autre service.") from exc
+    except (OSError, URLError) as exc:
+        try:
+            with socket.create_connection(("127.0.0.1", 8765), timeout=1):
+                pass
+        except OSError:
+            return False
+        raise RuntimeError("Le port local 8765 est occupé par un service qui ne répond pas.") from exc
+    if reply != ["clipstral-v1"]:
+        raise RuntimeError("Le port local 8765 est occupé par un autre service.")
+    return True
+
+
 def run_index(uri, events, closed=None):
     try:
-        try:
-            running = request("/ping") == ["clipstral-v1"]
-        except (OSError, URLError):
-            running = False
-        if not running:
+        if not server_running():
             subprocess.Popen(
                 [str(PROJECT_DIR / ".venv" / "Scripts" / "pythonw.exe"),
                  str(PROJECT_DIR / "server.py")],
@@ -40,11 +54,8 @@ def run_index(uri, events, closed=None):
             )
             for _ in range(60):
                 time.sleep(0.5)
-                try:
-                    if request("/ping") == ["clipstral-v1"]:
-                        break
-                except (OSError, URLError):
-                    continue
+                if server_running():
+                    break
             else:
                 raise RuntimeError("Le serveur local ne démarre pas. Vérifiez le port 8765.")
 
@@ -70,11 +81,13 @@ def run_index(uri, events, closed=None):
 def main(request_id):
     if not re.fullmatch(r"\d+-\d{6}", request_id):
         raise ValueError("Identifiant de demande invalide.")
-    request_file = Path(tempfile.gettempdir()) / f"vlc-clipstral-{request_id}.txt"
+    request_dir = Path(tempfile.gettempdir()) / f"vlc-clipstral-{request_id}"
+    request_file = request_dir / "request.txt"
     try:
         uri = request_file.read_text(encoding="utf-8")
     finally:
         request_file.unlink(missing_ok=True)
+        request_dir.rmdir()
 
     root = tk.Tk()
     root.title("Indexation Clipstral")

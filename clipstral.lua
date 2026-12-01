@@ -3,7 +3,7 @@ function descriptor()
         title = "Rechercher une scène",
         version = "1.0",
         author = "Clipstral",
-        shortdesc = "Recherche visuelle locale",
+        shortdesc = "Rechercher une scène",
         description = "Indexe la vidéo en cours et recherche une scène.",
         capabilities = {}
     }
@@ -25,13 +25,21 @@ local function request(path, parameters)
         url = url .. "&" .. key .. "=" .. vlc.strings.encode_uri_component(value)
     end
     local stream = vlc.stream(url)
-    if not stream then
-        return nil
+    if not stream then return nil end
+    local chunks = {}
+    local length = 0
+    while true do
+        local chunk = stream:read(4096)
+        if not chunk or chunk == "" or chunk == 0 then break end
+        if type(chunk) ~= "string" then return nil end
+        length = length + #chunk
+        if length > 16384 then
+            return {"error", "Réponse du serveur trop volumineuse."}
+        end
+        table.insert(chunks, chunk)
     end
-    local body = stream:read(16384)
-    if not body then
-        return nil
-    end
+    local body = table.concat(chunks)
+    if body == "" then return nil end
     local result = {}
     for line in (body .. "\n"):gmatch("(.-)\n") do
         table.insert(result, vlc.strings.decode_uri(line))
@@ -52,23 +60,17 @@ end
 
 local function current_uri()
     local item = vlc.input.item()
-    if not item then
-        return nil
-    end
+    if not item then return nil end
     return item:uri()
 end
 
 local function read_token()
     local localappdata = os.getenv("LOCALAPPDATA")
-    local file = localappdata and io.open(localappdata .. "\\VLC-Clipstral\\token", "r")
-    if not file then
-        return false, "Impossible de lire la clé du serveur local."
-    end
+    local file = localappdata and vlc.io.open(localappdata .. "\\VLC-Clipstral\\token", "r")
+    if not file then return false, "Impossible de lire la clé du serveur local." end
     token = file:read("*l")
     file:close()
-    if not token or token == "" then
-        return false, "Clé du serveur local invalide."
-    end
+    if not token or token == "" then return false, "Clé du serveur local invalide." end
     return true
 end
 
@@ -84,7 +86,7 @@ function index_current()
         return
     end
     local localappdata = os.getenv("LOCALAPPDATA")
-    local config = localappdata and io.open(localappdata .. "\\VLC-Clipstral\\project-path.txt", "r")
+    local config = localappdata and vlc.io.open(localappdata .. "\\VLC-Clipstral\\project-path.txt", "r")
     if not config then
         set_status("Installation introuvable. Exécutez install.ps1.")
         return
@@ -97,9 +99,19 @@ function index_current()
         return
     end
     script:close()
-    local id = string.format("%d-%06d", os.time(), math.random(0, 999999))
-    local path = temp .. "\\vlc-clipstral-" .. id .. ".txt"
-    local file = io.open(path, "w")
+    local id, directory
+    for attempt = 1, 10 do
+        id = string.format("%d-%06d", os.time(), math.random(0, 999999))
+        directory = temp .. "\\vlc-clipstral-" .. id
+        if vlc.io.mkdir(directory, "0700") == 0 then break end
+        directory = nil
+    end
+    if not directory then
+        set_status("Impossible de créer un dossier temporaire pour l'indexation.")
+        return
+    end
+    local path = directory .. "\\request.txt"
+    local file = vlc.io.open(path, "w")
     if not file then
         set_status("Impossible de préparer l'indexation.")
         return
@@ -107,14 +119,14 @@ function index_current()
     local wrote = file:write(uri)
     file:close()
     if not wrote then
-        os.remove(path)
+        vlc.io.unlink(path)
         set_status("Impossible d'enregistrer la demande d'indexation.")
         return
     end
     local command = 'start "" /B "%LOCALAPPDATA%\\VLC-Clipstral\\launch.cmd" ' .. id
     local exit_code = os.execute(command)
     if exit_code ~= 0 then
-        os.remove(path)
+        vlc.io.unlink(path)
         set_status("Impossible de démarrer la fenêtre d'indexation.")
         return
     end
@@ -131,6 +143,11 @@ function search_scene()
     local query = prompt:get_text()
     if not query or not query:match("%S") then
         set_status("Saisissez une description de la scène.")
+        return
+    end
+    local _, characters = query:gsub("[^\128-\191]", "")
+    if characters > 2000 then
+        set_status("La description dépasse 2 000 caractères.")
         return
     end
     local ok, message = read_token()

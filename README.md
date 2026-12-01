@@ -19,6 +19,17 @@ Transformers 5.24.1. D'autres versions ou GPU ne sont pas garantis. La version
 CUDA affichée par `nvidia-smi` indique la compatibilité maximale du pilote :
 elle ne nécessite pas d'installer un toolkit CUDA correspondant.
 
+Pour installer FFmpeg sur Windows, vérifiez d'abord la politique informatique
+applicable. Par exemple, avec Windows Package Manager :
+
+```powershell
+winget install --id Gyan.FFmpeg --exact
+```
+
+Rouvrez PowerShell, puis vérifiez `ffmpeg -version` et `ffprobe -version`. Si
+ces commandes ne sont pas trouvées, ajoutez le dossier contenant `ffmpeg.exe`
+et `ffprobe.exe` au `PATH` utilisateur. L'installateur vérifie les deux outils.
+
 ## Installation
 
 Depuis PowerShell, dans le dossier du projet :
@@ -29,6 +40,10 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\install.ps1
 ```
+
+PyTorch et torchvision sont installés séparément depuis l'index CUDA de
+PyTorch ; `requirements.txt` contient les autres dépendances. Les deux commandes
+pip sont nécessaires. Ce choix de versions exige un pilote compatible CUDA 12.4.
 
 Le script d'installation copie l'extension dans le dossier VLC de l'utilisateur
 et enregistre le chemin du projet dans `%LOCALAPPDATA%\VLC-Clipstral`.
@@ -60,7 +75,9 @@ Les index sont enregistrés dans `%LOCALAPPDATA%\VLC-Clipstral\indexes` et
 réutilisés tant que le chemin, la taille et la date de modification du fichier,
 ainsi que la version du modèle, restent identiques. Une modification du fichier
 peut donc nécessiter une nouvelle indexation. Supprimez les index de ce dossier
-si vous souhaitez libérer de l'espace.
+si vous souhaitez libérer de l'espace. Un index illisible n'est pas supprimé
+automatiquement : le message d'erreur indique le fichier à supprimer
+manuellement pour le recréer.
 
 Un serveur local écoute sur `127.0.0.1:8765` avec un jeton stocké dans le profil
 utilisateur. Il s'arrête après 15 minutes d'inactivité, hors indexation. Le
@@ -68,8 +85,19 @@ modèle est téléchargé depuis Hugging Face lors de la première utilisation.
 Après l'arrêt du serveur, un index existant peut nécessiter le rechargement du
 modèle avant la prochaine recherche.
 Les vidéos et descriptions ne lui sont pas envoyées. Les journaux d'erreur dans
-`%LOCALAPPDATA%\VLC-Clipstral` peuvent contenir des chemins de fichiers locaux ;
-vérifiez-les avant de les partager.
+`%LOCALAPPDATA%\VLC-Clipstral`, ainsi que les erreurs visibles dans VLC ou
+transmises par le serveur local, peuvent contenir des chemins de fichiers locaux.
+Vérifiez-les avant de les partager.
+
+Le port 8765 doit être libre ou occupé par ce serveur Clipstral. Si un autre
+programme l'utilise, arrêtez-le ou libérez ce port avant de réessayer. Les
+requêtes de l'extension VLC n'ont pas de délai réseau explicite : si le serveur
+se bloque sans répondre, VLC peut attendre. L'ouverture de l'extension lance
+automatiquement l'indexation de la vidéo en cours.
+
+Le jeton et les contrôles des requêtes navigateur réduisent l'exposition locale,
+mais ne protègent pas contre tous les autres programmes ou utilisateurs locaux.
+La protection du jeton dépend aussi des droits du dossier utilisateur.
 
 Le modèle utilise du code distant Hugging Face avec `trust_remote_code=True`.
 Le modèle et son code sont figés à la révision
@@ -87,6 +115,16 @@ n'exercent pas l'interface VLC ni l'inférence GPU complète.
 
 ## Licence
 
-Le code de ce projet est distribué sous [licence MIT](LICENSE). Le modèle et
-ses dépendances conservent leurs licences respectives ; consultez notamment la
-[licence du modèle Mistral](https://huggingface.co/mistralai/mistral-multimodal-embed-1B).
+Le code de ce projet est distribué sous [licence MIT](LICENSE). Les composants
+tiers conservent leurs licences :
+
+- PyTorch et torchvision : BSD 3-Clause.
+- Transformers et OpenCV : Apache 2.0.
+- NumPy : BSD 3-Clause et licences supplémentaires pour les composants inclus.
+- Pillow : MIT-CMU.
+- VLC : GPL. FFmpeg : LGPL ou GPL selon la compilation et les bibliothèques incluses.
+- [Modèle Mistral](https://huggingface.co/mistralai/mistral-multimodal-embed-1B) :
+  consultez les conditions et la licence figurant sur sa fiche.
+
+Consultez les notices des versions installées et de leurs dépendances, notamment
+les composants CUDA, avant toute redistribution.
