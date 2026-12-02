@@ -8,8 +8,9 @@ La vidéo d'origine n'est pas modifiée.
 ## Prérequis
 
 - Windows, VLC 3.x et Python 3.12 64 bits.
-- GPU NVIDIA compatible CUDA et bfloat16, avec un pilote récent. Prévoir au moins
-  8 Go de mémoire vidéo.
+- GPU NVIDIA compatible CUDA et bfloat16, avec un pilote récent. L'indexation à
+  448 px demande davantage de mémoire vidéo que l'ancienne version à 224 px ;
+  8 Go peuvent ne pas suffire selon la vidéo et le GPU.
 - FFmpeg et FFprobe disponibles dans le `PATH`.
 - Accès à Hugging Face au premier lancement et espace libre pour les poids
   (environ 2,5 Go), PyTorch et les index.
@@ -49,7 +50,7 @@ Le script d'installation copie l'extension dans le dossier VLC de l'utilisateur
 et enregistre le chemin du projet dans `%LOCALAPPDATA%\VLC-Clipstral`.
 Relancez `install.ps1` si vous déplacez le dossier du projet ou mettez l'extension
 à jour. Si une installation différente existe déjà, utilisez
-`.\install.ps1 -Force` uniquement après avoir vérifié que vous souhaitez la
+` .\install.ps1 -Force` uniquement après avoir vérifié que vous souhaitez la
 remplacer. Redémarrez VLC après l'installation.
 
 ## Utilisation
@@ -63,18 +64,24 @@ VLC se positionne au début du segment le plus proche. Pour une nouvelle vidéo,
 ouvrez-la et cliquez sur **Indexer la vidéo**. Fermer la fenêtre de progression
 n'annule pas l'indexation. Une seule vidéo peut être indexée à la fois.
 
-Les segments durent au maximum 16 secondes et contiennent 16 images échantillonnées
-à une image par seconde. Le dernier segment court est complété en répétant sa
-dernière image. Une action très brève peut échapper à l'échantillonnage ; le
-positionnement et les résultats sont approximatifs. Le son et les dialogues ne
-sont pas analysés.
+Les segments durent au maximum 16 secondes, avec un pas de 8 secondes. Jusqu'à
+16 images sont prélevées sur des intervalles réguliers, sans ajouter de copies
+pour les segments courts ou les vidéos à faible cadence. Le processeur du modèle
+redimensionne les images en conservant leur ratio, avec un grand côté de 448 px.
+Le chevauchement et la résolution supérieure augmentent le temps d'indexation et
+la consommation de mémoire. Une action très brève peut échapper à
+l'échantillonnage ; le positionnement et les résultats sont approximatifs.
+Le score est une similarité cosinus, pas une probabilité ni une garantie de
+correspondance. Le son et les dialogues ne sont pas analysés.
 
 ## Données et fonctionnement
 
 Les index sont enregistrés dans `%LOCALAPPDATA%\VLC-Clipstral\indexes` et
 réutilisés tant que le chemin, la taille et la date de modification du fichier,
 ainsi que la version du modèle, restent identiques. Une modification du fichier
-peut donc nécessiter une nouvelle indexation. Supprimez les index de ce dossier
+ou du traitement peut donc nécessiter une nouvelle indexation. Les anciens
+index restent sur le disque mais ne sont pas réutilisés après cette mise à jour.
+Supprimez les index de ce dossier
 si vous souhaitez libérer de l'espace. Un index illisible n'est pas supprimé
 automatiquement : le message d'erreur indique le fichier à supprimer
 manuellement pour le recréer.

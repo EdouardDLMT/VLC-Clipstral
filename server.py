@@ -4,6 +4,7 @@ import json
 import logging
 import math
 import os
+import re
 import secrets
 import subprocess
 import threading
@@ -20,8 +21,9 @@ import numpy as np
 MODEL_ID = "mistralai/mistral-multimodal-embed-1B"
 REVISION = "38fe0971eb3944a1273f429338a9cf704f223bff"
 CLIP_SECONDS = 16
-FRAME_SIZE = 224
-FRAME_BYTES = FRAME_SIZE * FRAME_SIZE * 3
+CLIP_STRIDE = 8
+FRAME_COUNT = 16
+FRAME_SIZE = 448
 DATA_DIR = Path(os.environ["LOCALAPPDATA"]) / "VLC-Clipstral"
 INDEX_DIR = DATA_DIR / "indexes"
 TOKEN_FILE = DATA_DIR / "token"
@@ -44,7 +46,8 @@ def video_path(uri):
 
 def identity(path):
     stat = path.stat()
-    value = f"{path}\0{stat.st_size}\0{stat.st_mtime_ns}\0{REVISION}\0{CLIP_SECONDS}\0{FRAME_SIZE}\0v1"
+    value = (f"{path}\0{stat.st_size}\0{stat.st_mtime_ns}\0{REVISION}\0"
+             f"{CLIP_SECONDS}\0{CLIP_STRIDE}\0{FRAME_COUNT}\0{FRAME_SIZE}\0v2")
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
@@ -69,19 +72,32 @@ def probe_duration(path):
 
 
 def read_clip(path, start, duration):
+    interval = duration / FRAME_COUNT
     result = subprocess.run(
         ["ffmpeg", "-v", "error", "-ss", str(start), "-i", str(path),
          "-t", str(duration), "-an", "-sn",
-         "-vf", "fps=1:start_time=0:round=up,scale=224:224:force_original_aspect_ratio=decrease,"
-                "pad=224:224:(ow-iw)/2:(oh-ih)/2",
-         "-frames:v", "16", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"],
+         "-vf", f"select='isnan(prev_selected_t)+gt(floor(t/{interval:.12g}),"
+                f"floor(prev_selected_t/{interval:.12g}))'",
+         "-fps_mode", "passthrough", "-frames:v", str(FRAME_COUNT),
+         "-f", "image2pipe", "-vcodec", "ppm", "-pix_fmt", "rgb24", "pipe:1"],
         capture_output=True, check=True, creationflags=CREATE_NO_WINDOW,
     )
-    if not result.stdout or len(result.stdout) % FRAME_BYTES:
+    frames = []
+    offset = 0
+    while offset < len(result.stdout):
+        header = re.match(rb"P6\n(\d+) (\d+)\n255\n", result.stdout[offset:offset + 100])
+        if not header:
+            raise ValueError(f"Images décodées invalides à {start:.1f} s.")
+        width, height = map(int, header.groups())
+        offset += header.end()
+        end = offset + width * height * 3
+        if not width or not height or end > len(result.stdout):
+            raise ValueError(f"Images décodées incomplètes à {start:.1f} s.")
+        frames.append(np.frombuffer(result.stdout, dtype=np.uint8, count=width * height * 3,
+                                    offset=offset).reshape(height, width, 3))
+        offset = end
+    if not frames:
         raise ValueError(f"Impossible de décoder les images à {start:.1f} s.")
-    frames = np.frombuffer(result.stdout, dtype=np.uint8).reshape(-1, FRAME_SIZE, FRAME_SIZE, 3)
-    if len(frames) < 16:
-        frames = np.concatenate((frames, np.repeat(frames[-1:], 16 - len(frames), axis=0)))
     return frames
 
 
@@ -164,7 +180,7 @@ class Engine:
     def index(self, path, key):
         try:
             duration = probe_duration(path)
-            count = math.ceil(duration / CLIP_SECONDS)
+            count = max(1, math.ceil((duration - CLIP_SECONDS) / CLIP_STRIDE) + 1)
             timestamps = []
             vectors = []
             with self.compute_lock:
@@ -173,7 +189,7 @@ class Engine:
                 from PIL import Image
 
                 for i in range(count):
-                    start = i * CLIP_SECONDS
+                    start = i * CLIP_STRIDE
                     with self.lock:
                         self.job.update(progress=int(i * 100 / count),
                                         message=f"Analyse du clip {i + 1} sur {count}.")
